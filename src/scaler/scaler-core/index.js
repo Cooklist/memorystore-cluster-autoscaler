@@ -40,6 +40,7 @@ const State = require('./state.js');
 const fs = require('fs');
 const {version: packageVersion} = require('../../../package.json');
 const {AutoscalerEngine} = require('../../autoscaler-common/types');
+const {notifySlack} = require('../../autoscaler-common/slack');
 
 /**
  * @typedef {import('../../autoscaler-common/types').AutoscalerMemorystoreCluster
@@ -333,6 +334,9 @@ async function scaleMemorystoreCluster(cluster, suggestedSize) {
     regionId: cluster.regionId,
     clusterId: cluster.clusterId,
   });
+  notifySlack(
+    `Memorystore autoscaler: scaling *started* for \`${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}\` → ${suggestedSize} ${cluster.units}`,
+  );
   return operation?.name || null;
 }
 
@@ -423,6 +427,9 @@ async function processScalingRequest(cluster, autoscalerState) {
           payload: cluster,
           err: err,
         });
+        notifySlack(
+          `Memorystore autoscaler: scaling *failed* for \`${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}\` (requested ${suggestedSize} ${cluster.units}): ${err.message}`,
+        );
         eventType = 'SCALING_FAILURE';
         await Counters.incScalingFailedCounter(cluster, suggestedSize);
       }
@@ -695,6 +702,9 @@ async function readStateCheckOngoingLRO(cluster, autoscalerState) {
           savedState.scalingPreviousSize,
           savedState.scalingMethod,
         );
+        notifySlack(
+          `Memorystore autoscaler: scaling *succeeded* for \`${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}\` → ${savedState.scalingRequestedSize} ${cluster.units} (completed ${endTimeStamp})`,
+        );
 
         // Clear operation frm savedState
         savedState.scalingOperationId = null;
@@ -703,14 +713,18 @@ async function readStateCheckOngoingLRO(cluster, autoscalerState) {
         savedState.scalingMethod = null;
       } else {
         // Last operation failed with an error
+        const errMsg = operationState.error?.message || 'Unknown error';
         logger.error({
-          message: `----- ${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}: Last scaling request for size ${savedState.scalingRequestedSize} FAILED: ${operationState.error?.message}. Started: ${createTimeStamp}, completed: ${endTimeStamp}`,
+          message: `----- ${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}: Last scaling request for size ${savedState.scalingRequestedSize} FAILED: ${errMsg}. Started: ${createTimeStamp}, completed: ${endTimeStamp}`,
           projectId: cluster.projectId,
           regionId: cluster.regionId,
           clusterId: cluster.clusterId,
           error: operationState.error,
           payload: cluster,
         });
+        notifySlack(
+          `Memorystore autoscaler: scaling *failed* for \`${cluster.projectId}/${cluster.regionId}/${cluster.clusterId}\` (LRO error): ${errMsg}`,
+        );
 
         await Counters.incScalingFailedCounter(
           cluster,
