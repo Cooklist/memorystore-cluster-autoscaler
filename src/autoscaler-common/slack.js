@@ -44,6 +44,11 @@ function notifySlack(message) {
     typeof channel !== 'string' ||
     channel.trim() === ''
   ) {
+    logger.debug({
+      message: 'Slack notification skipped: SLACK_BOT_TOKEN or SLACK_CHANNEL not set',
+      hasToken: !!(token && typeof token === 'string' && token.trim() !== ''),
+      hasChannel: !!(channel && typeof channel === 'string' && channel.trim() !== ''),
+    });
     return;
   }
   const text =
@@ -52,7 +57,13 @@ function notifySlack(message) {
       : message && typeof message.text === 'string'
         ? message.text
         : String(message);
-  const body = {channel: channel.trim(), text};
+  const channelTrimmed = channel.trim();
+  logger.info({
+    message: 'Sending Slack notification',
+    channel: channelTrimmed,
+    textPreview: text.length > 80 ? `${text.slice(0, 80)}...` : text,
+  });
+  const body = {channel: channelTrimmed, text};
   fetch(SLACK_API_URL, {
     method: 'POST',
     headers: {
@@ -70,9 +81,16 @@ function notifySlack(message) {
       return res.json();
     })
     .then((data) => {
-      if (!data.ok) {
+      if (data.ok) {
+        logger.info({
+          message: 'Slack notification sent',
+          channel: channelTrimmed,
+          ts: data.ts,
+        });
+      } else {
         logger.warn({
           message: 'Slack API returned not ok',
+          channel: channelTrimmed,
           error: data.error,
         });
       }
@@ -80,6 +98,7 @@ function notifySlack(message) {
     .catch((err) => {
       logger.warn({
         message: 'Slack notification failed',
+        channel: channelTrimmed,
         err,
       });
     });
